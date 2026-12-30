@@ -1,0 +1,48 @@
+# Gitleaks configuration for EDXSO AI Video Studio.
+# Default rules stay enabled. Allowlist covers documented placeholders and
+# synthetic fixtures only — real keys, JWTs, and connection strings must fail CI.
+
+title = "edxso-ai-studio-devsecops"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented placeholders, example env file, and synthetic test identities"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)docs/evidence/README\.md$''',
+  '''(^|/)docs/runbooks/known-limitations\.md$''',
+]
+regexes = [
+  '''REPLACE_WITH_[A-Z0-9_]+''',
+  '''YOUR_PROJECT_REF\.supabase\.co''',
+  '''user\.a@example\.test''',
+  '''user\.b@example\.test''',
+  '''admin\.studio@example\.test''',
+  '''example\.test''',
+]
+
+[[rules]]
+id = "supabase-service-role-jwt"
+description = "Supabase service-role JWT assigned to an env var or header"
+regex = '''(?i)(SUPABASE_SERVICE_ROLE_KEY|service[_-]?role)["'\s:=]+(eyJ[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{10,})'''
+tags = ["secret", "supabase", "jwt"]
+
+[[rules]]
+id = "supabase-anon-jwt-in-server-secret-slot"
+description = "JWT-shaped value assigned to a server secret slot"
+regex = '''(?i)(DATABASE_URL|REDIS_PASSWORD|LOCAL_DEMO_JWT_SECRET)\s*=\s*['\"]?(?!REPLACE_WITH_)[^\s'\"]{12,}'''
+tags = ["secret", "env"]
+
+[[rules]]
+id = "postgres-url-with-password"
+description = "PostgreSQL URL containing an inline password"
+regex = '''(?i)postgres(?:ql)?:\/\/[^:\s]+:(?!REPLACE_WITH_)[^@\s]{6,}@'''
+tags = ["secret", "database"]
+
+[[rules]]
+id = "redis-url-with-password"
+description = "Redis URL containing an inline password"
+regex = '''(?i)redis:\/\/:[^@\s]{6,}@'''
+tags = ["secret", "redis"]

@@ -1,0 +1,118 @@
+# =============================================================================
+# infra/prometheus/alert_rules.yml
+# EDXSO AI Video Studio — Operational & Security Alerting Rules
+#
+# Includes:
+#   4 Operational Alerts (including <5 min Friday Incident Detector)
+#   2 Security Alerts (Brute-Force/IDOR 401/403 spike + Scraping/429 burst)
+# =============================================================================
+
+groups:
+  - name: edxso_operational_alerts
+    interval: 10s
+    rules:
+      # 1. [Ops — Incident Detector <5 min]
+      # Catches the Friday 10:05 IST incident (where every Generate Video click
+      # failed or readiness probe degraded) in ~2 minutes instead of 2h35m.
+      - alert: HighGenerateFailureRate
+        expr: |
+          (
+            (
+              sum(rate(http_requests_total{route="/api/generate",status=~"5.."}[2m]))
+              /
+              clamp_min(sum(rate(http_requests_total{route="/api/generate"}[2m])), 0.001)
+            ) > 0.20
+          )
+          or
+          (
+            (
+              sum(rate(generate_requests_total{outcome=~"enqueue_failed|error"}[2m]))
+              /
+              clamp_min(sum(rate(generate_requests_total[2m])), 0.001)
+            ) > 0.20
+          )
+          or
+          (min(probe_success) == 0)
+        for: 2m
+        labels:
+          severity: critical
+          category: operations
+          slo: generation_availability
+        annotations:
+          summary: "High /api/generate failure ratio (>20%) or failed synthetic readiness probe"
+          description: "Video generation failure ratio exceeded 20% or synthetic readiness probe (probe_success) remained 0 for 2 minutes. Check frontend VITE_API_BASE_URL, API logs, and Redis queue connectivity."
+          runbook: "docs/runbooks/incident-response.md#1-highgeneratefailurerate"
+
+      # 2. [Ops — Worker Liveness]
+      - alert: WorkerHeartbeatStale
+        expr: |
+          (time() - max(worker_last_heartbeat_timestamp_seconds) > 90)
+          or
+          absent(worker_last_heartbeat_timestamp_seconds)
+        for: 1m
+        labels:
+          severity: critical
+          category: operations
+        annotations:
+          summary: "BullMQ video worker heartbeat is stale (>90s)"
+          description: "No fresh heartbeat received from apps/worker for over 90 seconds. Queued jobs will stall until worker container recovers."
+          runbook: "docs/runbooks/incident-response.md#2-workerheartbeatstale"
+
+      # 3. [Ops — Queue Saturation]
+      - alert: QueueBacklogHigh
+        expr: max(bullmq_queue_waiting) > 30
+        for: 5m
+        labels:
+          severity: warning
+          category: operations
+        annotations:
+          summary: "BullMQ video-generation queue backlog exceeds 30 waiting jobs for 5m"
+          description: "Waiting video jobs remained above 30 for 5 minutes. Scale worker concurrency or inspect downstream storage latency."
+          runbook: "docs/runbooks/incident-response.md#3-queuebackloghigh"
+
+      # 4. [Ops — Credit Ledger Integrity & Abandoned Reservations]
+      - alert: HighStaleReservedJobsOrLedgerDrift
+        expr: |
+          (max(stale_reserved_jobs_gauge) > 3)
+          or
+          (max(credit_ledger_mismatch_total) > 0)
+        for: 2m
+        labels:
+          severity: high
+          category: operations
+        annotations:
+          summary: "Stuck reserved-credit jobs or credit_accounts balance drift detected"
+          description: "Either >3 jobs have been stuck in queued/processing past TTL or credit_accounts.reserved_balance drifted from open reserve ledger rows. Trigger POST /api/admin/reconcile or run db/reconcile_credits.sql."
+          runbook: "docs/runbooks/incident-response.md#4-highstalereservedjobsorledgerdrift"
+
+  - name: edxso_security_alerts
+    interval: 10s
+    rules:
+      # 5. [Security — Credential Stuffing / RBAC / IDOR Probe Detection]
+      - alert: RepeatedAuthFailures
+        expr: sum(increase(auth_failures_total[2m])) > 15
+        for: 30s
+        labels:
+          severity: high
+          category: security
+        annotations:
+          summary: "Spike in 401/403 authentication, RBAC, or IDOR failures (>15 in 2m)"
+          description: "Detected >15 authentication, RBAC (403), or cross-user IDOR attempts within 2 minutes. Inspect pino request logs by request_id and client IP."
+          runbook: "docs/runbooks/incident-response.md#5-repeatedauthfailures"
+
+      # 6. [Security — Automated Catalog Scraping / Rate-Limit 429 Burst]
+      - alert: AbnormalScrapingOrRateLimitBurst
+        expr: |
+          (sum(increase(rate_limit_hits_total[2m])) > 20)
+          or
+          (sum(increase(catalog_scrape_requests_total{client_kind="automated_client"}[2m])) > 60)
+          or
+          (sum(increase(admin_actions_total[5m])) > 5)
+        for: 30s
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Abnormal rate-limit 429 burst, catalog scraping wave, or rapid admin action spike"
+          description: "Edge/API rate limits triggered >20 times in 2m, automated scraper requests exceeded 60 in 2m on /api/demo/catalog, or admin actions spiked."
+          runbook: "docs/runbooks/incident-response.md#6-abnormalscrapingorratelimitburst"

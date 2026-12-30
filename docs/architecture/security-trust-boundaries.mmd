@@ -1,0 +1,38 @@
+flowchart LR
+  subgraph Assets["1. PROTECTED ASSETS"]
+    A1["A1: User Credit Balances &\nAppend-Only Credit Ledger"]
+    A2["A2: Proprietary K-12 Video Prompts,\nScene Rubric & Watermark Seed"]
+    A3["A3: Private Rendered Videos\n(generated-videos Bucket)"]
+    A4["A4: Tenant Data Isolation\n(Jobs, Products, Admin Reconcile)"]
+    A5["A5: Production Availability &\nFrontend API Routing Integrity"]
+  end
+
+  subgraph Threats["2. THREAT VECTORS"]
+    T1["T1: Double-Deduction on Retry /\nLost Credits on Failed Render /\nRace-Condition Replay"]
+    T2["T2: AI Browser Agent / DevTools\nInspecting DOM, HAR, JS Bundle,\nor Prompt Injection"]
+    T3["T3: Direct Bucket Enumeration /\nCross-User IDOR on /api/jobs/:id /\nPermanent URL Sharing"]
+    T4["T4: Privilege Escalation (role:admin\nin body) / Catalog Bulk Scraping"]
+    T5["T5: Manual Deploy Shipping\nlocalhost:8000/api (Friday Incident)\nor Poisoned CI Action Tag"]
+  end
+
+  subgraph Controls["3. ENFORCED SECURITY CONTROLS"]
+    C1["C1: PostgreSQL SELECT ... FOR UPDATE +\nUnique (user_id, idempotency_key) +\nUnique (job_id, entry_type) +\nCompensating Enqueue Refund +\nScheduled Stale-Job Sweeper"]
+    C2["C2: Prompts Execute Strictly in apps/worker;\nZero Sourcemaps; Bundle Secret Gate;\nForensic Watermark (edxso-wm-*)"]
+    C3["C3: FORCE ROW LEVEL SECURITY +\nAS RESTRICTIVE Storage Deny +\nAPI Owner Check (403) +\n120s HMAC/Supabase Signed URLs"]
+    C4["C4: DB Trigger protect_profile_role() +\nStrict Zod (.strict()) +\nNginx limit_req + Express 429"]
+    C5["C5: Vite Build Plugin + check_frontend_env.sh +\nHighGenerateFailureRate (<2m Alert) +\nSHA-Pinned GitHub Actions + Trivy/Gitleaks"]
+  end
+
+  subgraph Evidence["4. VERIFIABLE REPOSITORY EVIDENCE"]
+    E1["E1: db/migrations/001_schema_and_ledger.sql\napps/api/test/api.test.js\napps/worker/test/worker.test.js\ndb/reconcile_credits.sql"]
+    E2["E2: apps/worker/src/pipeline/proprietaryWorkflow.js\ntests/security/bundle_audit.sh"]
+    E3["E3: db/migrations/002_rls_and_storage.sql\ntests/security/rls_idor_test.sh"]
+    E4["E4: infra/nginx/nginx.conf\ntests/security/scrape_simulation.js"]
+    E5["E5: scripts/check_frontend_env.sh\ninfra/prometheus/alert_rules.yml\n.github/workflows/devsecops-ci.yml"]
+  end
+
+  A1 --> T1 --> C1 --> E1
+  A2 --> T2 --> C2 --> E2
+  A3 --> T3 --> C3 --> E3
+  A4 --> T4 --> C4 --> E4
+  A5 --> T5 --> C5 --> E5

@@ -1,0 +1,212 @@
+# =============================================================================
+# docker-compose.yml
+# EDXSO AI Video Studio — Full Local DevSecOps & Observability Stack
+#
+# Services (7):
+#   1. nginx       — Edge Reverse Proxy (security headers, rate limits, /metrics block)
+#   2. web         — Built React SPA (non-root nginx-unprivileged, internal only)
+#   3. api         — Node.js + Express API (non-root, read_only rootfs, JWT/RBAC, Zod)
+#   4. worker      — BullMQ Video Worker + Reconciliation Sweeper (non-root, read_only)
+#   5. redis       — BullMQ Queue & Shared Demo State (internal network ONLY; NO host port)
+#   6. prometheus  — Scrapes api:8000/metrics and worker:9101/metrics over obs_net
+#   7. grafana     — Auto-provisioned Prometheus datasource, dashboard JSON, and alerts
+# =============================================================================
+
+services:
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    container_name: edxso-edge-nginx
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${NGINX_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - edge_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-https://example.supabase.co}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-public-anon-placeholder}
+    container_name: edxso-web
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+      - /var/cache/nginx:rw,noexec,nosuid,size=32m
+      - /var/run:rw,noexec,nosuid,size=8m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge_net
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: edxso-api
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      APP_ENV: ${APP_ENV:-local_demo}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: 8000
+      AUTH_MODE: ${AUTH_MODE:-local_demo}
+      CORS_ORIGIN: http://localhost:${NGINX_HTTP_PORT:-8080}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      REDIS_URL: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      LOCAL_DEMO_JWT_SECRET: ${LOCAL_DEMO_JWT_SECRET:-edxso-local-demo-only-hs256-secret-do-not-use-in-prod-2026}
+      GENERATION_CREDIT_COST: ${GENERATION_CREDIT_COST:-10}
+      SEED_STARTING_CREDITS: ${SEED_STARTING_CREDITS:-100}
+      JOB_STALE_TTL_MINUTES: ${JOB_STALE_TTL_MINUTES:-10}
+      BULLMQ_ATTEMPTS: ${BULLMQ_ATTEMPTS:-3}
+      SIGNED_URL_TTL_SECONDS: ${SIGNED_URL_TTL_SECONDS:-120}
+      ALERT_TEST_MODE: ${ALERT_TEST_MODE:-false}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - edge_net
+      - backend_net
+      - obs_net
+
+  worker:
+    build:
+      context: ./apps/worker
+      dockerfile: Dockerfile
+    container_name: edxso-worker
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      APP_ENV: ${APP_ENV:-local_demo}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      WORKER_METRICS_PORT: 9101
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      REDIS_URL: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      BULLMQ_ATTEMPTS: ${BULLMQ_ATTEMPTS:-3}
+      WORKER_SLEEP_MIN_MS: ${WORKER_SLEEP_MIN_MS:-30000}
+      WORKER_SLEEP_MAX_MS: ${WORKER_SLEEP_MAX_MS:-90000}
+      RECONCILE_INTERVAL_MS: ${RECONCILE_INTERVAL_MS:-60000}
+      JOB_STALE_TTL_MINUTES: ${JOB_STALE_TTL_MINUTES:-10}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - backend_net
+      - obs_net
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: edxso-redis
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # CRITICAL TRUST BOUNDARY: No host `ports:` published. Accessible ONLY on internal backend_net.
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: edxso-prometheus
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - api
+      - worker
+    networks:
+      - obs_net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: edxso-grafana
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-edxso-local-grafana-2026}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/edxso-devsecops-dashboard.json
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - obs_net
+
+networks:
+  edge_net:
+    driver: bridge
+  backend_net:
+    driver: bridge
+    internal: true
+  obs_net:
+    driver: bridge
+
+volumes:
+  redis_data:
+  prometheus_data:
+  grafana_data:

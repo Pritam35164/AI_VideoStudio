@@ -1,0 +1,248 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "0": { "color": "red", "index": 1, "text": "FAILING (0)" },
+                "1": { "color": "green", "index": 0, "text": "HEALTHY (1)" }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "expr": "min(probe_success)",
+          "legendFormat": "probe_success",
+          "refId": "A"
+        }
+      ],
+      "title": "Synthetic Readiness Probe (probe_success)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 45 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "expr": "clamp_min(time() - max(worker_last_heartbeat_timestamp_seconds), 0)",
+          "legendFormat": "Heartbeat Age (s)",
+          "refId": "A"
+        }
+      ],
+      "title": "Worker Heartbeat Age (Alert > 90s)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 4 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "expr": "max(stale_reserved_jobs_gauge)",
+          "legendFormat": "Stale Reserved Jobs",
+          "refId": "A"
+        },
+        {
+          "expr": "max(credit_ledger_mismatch_total)",
+          "legendFormat": "Ledger Drift",
+          "refId": "B"
+        }
+      ],
+      "title": "Credit Ledger Integrity & Stale Holds",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "orange", "value": 15 },
+              { "color": "red", "value": 30 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        { "expr": "max(bullmq_queue_waiting)", "legendFormat": "Waiting", "refId": "A" },
+        { "expr": "max(bullmq_queue_active)", "legendFormat": "Active", "refId": "B" },
+        { "expr": "max(bullmq_dlq_jobs)", "legendFormat": "DLQ", "refId": "C" }
+      ],
+      "title": "BullMQ Video Queue Depth & DLQ",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "reqps" },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "id": 5,
+      "targets": [
+        {
+          "expr": "sum by (route, status) (rate(http_requests_total[1m]))",
+          "legendFormat": "{{route}} [HTTP {{status}}]",
+          "refId": "A"
+        }
+      ],
+      "title": "API Request Rate by Route & HTTP Status",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "ops" },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "id": 6,
+      "targets": [
+        {
+          "expr": "sum by (outcome) (increase(generate_requests_total[5m]))",
+          "legendFormat": "generate: {{outcome}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (outcome) (increase(jobs_processed_total[5m]))",
+          "legendFormat": "worker: {{outcome}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Video Generation & Worker Settlement Outcomes (5m window)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "id": 7,
+      "targets": [
+        {
+          "expr": "sum by (reason) (increase(auth_failures_total[2m]))",
+          "legendFormat": "Auth/RBAC/IDOR Failure: {{reason}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Security Alert Signal: Auth, RBAC (403), & IDOR Failures (2m window)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "edxso-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "id": 8,
+      "targets": [
+        {
+          "expr": "sum by (route) (increase(rate_limit_hits_total[2m]))",
+          "legendFormat": "429 Rate Limit Hit: {{route}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (client_kind) (increase(catalog_scrape_requests_total[2m]))",
+          "legendFormat": "Catalog Hits ({{client_kind}})",
+          "refId": "B"
+        }
+      ],
+      "title": "Anti-Scraping Signal: Rate-Limit 429s & Catalog Traffic by Client Class",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["edxso", "devsecops", "security", "bullmq"],
+  "templating": { "list": [] },
+  "time": { "from": "now-15m", "to": "now" },
+  "timezone": "browser",
+  "title": "EDXSO AI Video Studio — DevSecOps & Security Operations",
+  "uid": "edxso-devsecops-main",
+  "version": 1
+}

@@ -1,0 +1,225 @@
+# =============================================================================
+# .github/workflows/devsecops-ci.yml
+# EDXSO AI Video Studio — Automated DevSecOps & Supply-Chain Security Pipeline
+#
+# SUPPLY-CHAIN SECURITY RATIONALE (March 2026 Tag-Poisoning Defense):
+#   Mutable Git tags (such as `@v3` or `@v0.36.0`) can be repointed if an
+#   upstream action maintainer account is compromised (as seen in the March
+#   2026 `trivy-action` / `tj-actions` tag-poisoning incidents).
+#   Every action below MUST be pinned to a verified 40-character commit SHA.
+#
+# HOW TO RESOLVE `REPLACE_WITH_VERIFIED_COMMIT_SHA_*` BEFORE PUSHING TO GITHUB:
+#   Run these commands locally to resolve the exact immutable 40-char SHA for
+#   each Node 24-compatible release tag:
+#
+#     git ls-remote https://github.com/actions/checkout.git refs/tags/v6^{}
+#     git ls-remote https://github.com/actions/setup-node.git refs/tags/v5^{}
+#     git ls-remote https://github.com/actions/upload-artifact.git refs/tags/v5^{}
+#     git ls-remote https://github.com/gitleaks/gitleaks-action.git refs/tags/v3^{}
+#     git ls-remote https://github.com/aquasecurity/trivy-action.git refs/tags/v0.36.0^{}
+#
+# =============================================================================
+# RELEASE GATE POLICY TABLE (Blocking vs. Warning Controls)
+# =============================================================================
+# | Gate / Control                          | Threshold / Condition                    | Action           |
+# |-----------------------------------------|------------------------------------------|------------------|
+# | 1. Frontend Env & Loopback URL Guard    | Any `localhost`/`127.0.0.1`/`http://`    | BLOCKS MERGE     |
+# | 2. Bundle Secret & Sourcemap Audit      | Any server secret / `.map` in `dist/`    | BLOCKS MERGE     |
+# | 3. API & Worker Unit/Security Tests     | Any test failure (`npm test`)            | BLOCKS MERGE     |
+# | 4. Gitleaks Secret Scan                 | Any leaked key/JWT/DB URL in git history | BLOCKS MERGE     |
+# | 5. Dependency Audit (`npm audit`)       | `HIGH` or `CRITICAL` vulnerability       | BLOCKS MERGE     |
+# | 6. Dependency Audit (`npm audit`)       | `MODERATE` or `LOW` vulnerability        | WARNING SUMMARY  |
+# | 7. Trivy Container Image Scan           | `HIGH` or `CRITICAL` (unfixed=false)     | BLOCKS MERGE     |
+# | 8. CycloneDX SBOM Generation            | Missing SBOM artifact for API/Worker/Web | BLOCKS MERGE     |
+# =============================================================================
+
+name: DevSecOps Security & Release Gate CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+# Least-privilege default GITHUB_TOKEN permissions across the entire workflow
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+  VITE_API_BASE_URL: "/api"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: Build, Unit Tests, Frontend Env Guard & Bundle Audit
+  # ---------------------------------------------------------------------------
+  build-and-env-guard:
+    name: Build, Unit Tests & Frontend Env Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository (no persisted credentials)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install API, Worker, and Web dependencies
+        run: |
+          npm --prefix apps/api ci
+          npm --prefix apps/worker ci
+          npm --prefix apps/web ci
+
+      - name: Run API & Worker automated unit tests
+        run: npm test
+
+      - name: Build production web bundle (with same-origin /api)
+        run: npm --prefix apps/web run build
+
+      - name: Execute Frontend Environment & Loopback URL Gate (Friday Incident Guard)
+        run: bash scripts/check_frontend_env.sh apps/web/dist
+
+      - name: Execute Frontend Bundle Secret & DOM Sink Audit
+        run: bash tests/security/bundle_audit.sh
+
+      - name: Execute Automated RBAC, IDOR & Signed-URL Security Suite
+        env:
+          AUTO_START_API: "true"
+        run: bash tests/security/rls_idor_test.sh
+
+  # ---------------------------------------------------------------------------
+  # Job 2: Gitleaks Repository & Diff Secret Scan
+  # ---------------------------------------------------------------------------
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository with full history for secret scanning
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks with .gitleaks.toml policy
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  # ---------------------------------------------------------------------------
+  # Job 3: Software Composition Analysis (npm audit)
+  # Blocking on HIGH/CRITICAL; warning summary on MODERATE
+  # ---------------------------------------------------------------------------
+  dependency-scan:
+    name: Dependency Vulnerability Audit (SCA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Non-blocking warning summary for moderate vulnerabilities
+        run: |
+          echo "### Dependency Moderate Advisory Summary" >> "$GITHUB_STEP_SUMMARY"
+          for pkg in apps/api apps/worker apps/web; do
+            echo "- Auditing \`${pkg}\` (moderate+ informational check)..." >> "$GITHUB_STEP_SUMMARY"
+            (cd "${pkg}" && npm audit --audit-level=moderate) || echo "  - Moderate advisory noted in ${pkg}" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Blocking Release Gate — Fail on HIGH or CRITICAL npm vulnerabilities
+        run: |
+          for pkg in apps/api apps/worker apps/web; do
+            echo "=== Enforcing blocking HIGH/CRITICAL audit gate on ${pkg} ==="
+            (cd "${pkg}" && npm audit --audit-level=high)
+          done
+
+  # ---------------------------------------------------------------------------
+  # Job 4: Container Image Hardening, Trivy Vulnerability Gate & CycloneDX SBOM
+  # ---------------------------------------------------------------------------
+  container-scan-and-sbom:
+    name: Container Trivy Scan & CycloneDX SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-and-env-guard]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build Docker images (API, Worker, Web)
+        run: |
+          docker build -t edxso-api:ci ./apps/api
+          docker build -t edxso-worker:ci ./apps/worker
+          docker build --build-arg VITE_API_BASE_URL=/api -t edxso-web:ci ./apps/web
+
+      - name: Trivy Vulnerability Gate — edxso-api:ci (HIGH,CRITICAL blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "edxso-api:ci"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Trivy Vulnerability Gate — edxso-worker:ci (HIGH,CRITICAL blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "edxso-worker:ci"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Trivy Vulnerability Gate — edxso-web:ci (HIGH,CRITICAL blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "edxso-web:ci"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Generate CycloneDX SBOMs for API, Worker, and Web images
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "edxso-api:ci"
+          format: "cyclonedx"
+          output: "sbom-edxso-api.cdx.json"
+
+      - name: Generate CycloneDX SBOM for Worker image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "edxso-worker:ci"
+          format: "cyclonedx"
+          output: "sbom-edxso-worker.cdx.json"
+
+      - name: Generate CycloneDX SBOM for Web image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "edxso-web:ci"
+          format: "cyclonedx"
+          output: "sbom-edxso-web.cdx.json"
+
+      - name: Upload CycloneDX SBOM Artifacts
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: edxso-cyclonedx-sboms
+          path: "sbom-*.cdx.json"
+          retention-days: 30

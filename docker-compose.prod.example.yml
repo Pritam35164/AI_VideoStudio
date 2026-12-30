@@ -1,0 +1,67 @@
+# =============================================================================
+# docker-compose.prod.example.yml
+# Production Hardening Delta Overlay (Reference Specification)
+#
+# Usage in production:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.example.yml up -d
+#
+# Key Differences from Local Demo (`docker-compose.yml`):
+#   1. AUTH_MODE=supabase is strictly enforced (local_demo fallback disabled).
+#   2. ALERT_TEST_MODE=false is pinned.
+#   3. Secrets (SUPABASE_SERVICE_ROLE_KEY, DATABASE_URL, REDIS_PASSWORD) are
+#      mounted from Docker/Orchestrator secrets or Vault rather than plaintext .env.
+#   4. TLS termination + HSTS is enabled at Edge Nginx (backed by Cloudflare
+#      Full (Strict) Origin CA certificates).
+#   5. Resource CPU/memory limits and restart policies are enforced per container.
+# =============================================================================
+
+services:
+  nginx:
+    ports:
+      - "443:8443"
+    volumes:
+      - /etc/ssl/cloudflare-origin.pem:/etc/nginx/certs/origin.pem:ro
+      - /etc/ssl/cloudflare-origin.key:/etc/nginx/certs/origin.key:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  api:
+    environment:
+      NODE_ENV: production
+      APP_ENV: production
+      AUTH_MODE: supabase
+      ALERT_TEST_MODE: "false"
+      CORS_ORIGIN: https://studio.edxso.example.test
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+
+  worker:
+    environment:
+      NODE_ENV: production
+      APP_ENV: production
+      WORKER_SLEEP_MIN_MS: "30000"
+      WORKER_SLEEP_MAX_MS: "90000"
+      ALERT_TEST_MODE: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 768M
+
+  redis:
+    command:
+      - "redis-server"
+      - "--requirepass"
+      - "${REDIS_PASSWORD}"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "256mb"
+      - "--maxmemory-policy"
+      - "noeviction"

@@ -1,0 +1,67 @@
+# Secrets and local environment — never commit real credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+.secrets/
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+.vite/
+*.tsbuildinfo
+
+# Logs and runtime
+logs/
+*.log
+npm-debug.log*
+pids/
+*.pid
+tmp/
+temp/
+.cache/
+.deploy-state/
+
+# Test / load-test artifacts (keep source scripts; ignore generated reports)
+tests/load/results/
+k6-results/
+playwright-report/
+test-results/
+
+# Docker / observability local volumes
+.docker-data/
+prometheus-data/
+grafana-data/
+redis-data/
+
+# OS and editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+
+# Local evidence captures that may contain tokens or session cookies
+docs/evidence/raw/
+docs/evidence/*.har
+docs/evidence/*.png
+docs/evidence/*.jpg
+docs/evidence/*.webp
+!docs/evidence/README.md
+
+# SBOM / scan outputs generated at runtime
+sbom/
+*.cdx.json
+*.spdx.json
+trivy-report.*
+gitleaks-report.*
