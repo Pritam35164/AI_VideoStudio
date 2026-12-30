@@ -30,6 +30,7 @@ class QueueService {
     this.memoryJobs = new Map();
     this.memoryDlq = [];
     this.forceEnqueueFailure = false;
+    this.onMemoryJobEnqueued = null;
   }
 
   async init() {
@@ -43,7 +44,25 @@ class QueueService {
       logger.warn({ err: err.message }, 'Redis connection warning');
     });
 
-    await this.redis.connect();
+    try {
+      await this.redis.connect();
+    } catch (err) {
+      if (config.nodeEnv !== 'production') {
+        logger.warn(
+          { err: err.message },
+          'Redis unavailable locally; falling back to in-process memory queue for local demo'
+        );
+        try {
+          this.redis.disconnect();
+        } catch {
+          // ignore
+        }
+        this.redis = null;
+        this.mode = 'memory';
+        return;
+      }
+      throw err;
+    }
 
     this.videoQueue = new Queue(config.queueName, {
       connection: this.redis,
@@ -101,6 +120,9 @@ class QueueService {
         state: 'waiting',
       });
       await this.refreshMetrics();
+      if (typeof this.onMemoryJobEnqueued === 'function') {
+        this.onMemoryJobEnqueued(jobData);
+      }
       return { bullmqJobId: payload.jobId };
     }
 

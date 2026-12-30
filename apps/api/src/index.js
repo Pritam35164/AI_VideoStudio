@@ -13,6 +13,22 @@ async function startServer() {
   const store = new DataStore({ redis: queue.redis });
   await store.init();
 
+  if (queue.mode === 'memory' && config.nodeEnv !== 'test') {
+    queue.onMemoryJobEnqueued = (jobData) => {
+      store.simulateInProcessWorkerRun(jobData, queue).catch((err) => {
+        logger.error({ err: err.message, job_id: jobData.jobId }, 'In-process worker error');
+      });
+    };
+  }
+
+  if (queue.mode === 'memory' && config.nodeEnv !== 'test') {
+    queue.onMemoryJobEnqueued = (jobData) => {
+      store.simulateInProcessWorkerRun(jobData, queue).catch((err) => {
+        logger.error({ err: err.message, job_id: jobData.jobId }, 'In-process worker error');
+      });
+    };
+  }
+
   const app = createApp({ store, queue });
 
   const server = app.listen(config.port, '0.0.0.0', () => {

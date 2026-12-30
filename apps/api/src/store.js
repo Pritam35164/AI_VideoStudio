@@ -1254,6 +1254,98 @@ class DataStore {
     };
   }
 
+  async simulateInProcessWorkerRun(jobData, queue) {
+    const { jobId, userId, productId, adBrief, requestId } = jobData;
+    const memEntry = queue.memoryJobs.get(jobId);
+
+    // Stage 1: Transition queued -> processing after 1.5s
+    await new Promise((r) => setTimeout(r, 1500));
+    await this._withDemoTransaction(async (state) => {
+      const job = state.videoJobs[jobId];
+      if (!job || job.status !== 'queued') return;
+      const now = new Date().toISOString();
+      job.status = 'processing';
+      job.processing_started_at = now;
+      job.attempts = 1;
+      job.updated_at = now;
+      if (memEntry) memEntry.state = 'active';
+    });
+    await queue.refreshMetrics();
+
+    // Stage 2: Render sleep (5s in standalone local demo so reviewer sees live transitions)
+    await new Promise((r) => setTimeout(r, 5000));
+
+    if (String(adBrief || '').includes('[SIMULATE_TERMINAL_FAILURE]')) {
+      await this.refundJobCredits({
+        jobId,
+        terminalStatus: 'failed',
+        reason: 'Render pipeline encountered an unrecoverable upstream encoder fault.',
+        requestId,
+      });
+      if (memEntry) memEntry.state = 'failed';
+      queue.memoryDlq.push({ jobId, failedAt: new Date().toISOString() });
+      metrics.jobsProcessedTotal.inc({ outcome: 'failed_refunded' });
+      await queue.refreshMetrics();
+      return;
+    }
+
+    // Stage 3: Finalize settled credits & write watermarked private artifact
+    await this._withDemoTransaction(async (state) => {
+      const job = state.videoJobs[jobId];
+      if (!job || !['queued', 'processing'].includes(job.status)) return;
+      const now = new Date().toISOString();
+      const wm = crypto
+        .createHmac('sha256', config.localDemoJwtSecret)
+        .update(`${jobId}:${userId}:${now}`)
+        .digest('hex')
+        .slice(0, 16);
+      const objectPath = `${userId}/${jobId}/render-${wm.slice(0, 8)}.mp4`;
+
+      const acct = state.creditAccounts[userId];
+      if (acct && acct.reserved_balance >= job.reserved_credits) {
+        acct.reserved_balance -= job.reserved_credits;
+        acct.updated_at = now;
+      }
+
+      state.creditLedger.push({
+        id: crypto.randomUUID(),
+        user_id: userId,
+        job_id: jobId,
+        entry_type: 'finalize',
+        delta: 0,
+        balance_after: acct ? acct.available_balance : 0,
+        reserved_after: acct ? acct.reserved_balance : 0,
+        reason: 'finalize settled generation debit',
+        request_id: requestId || null,
+        created_at: now,
+      });
+
+      state.storageObjects[objectPath] = {
+        schema: 'edxso.rendered_video.v1',
+        jobId,
+        userId,
+        productId: productId || null,
+        outputObjectPath: objectPath,
+        contentType: 'video/mp4',
+        resolution: '1920x1080',
+        fps: 30,
+        durationSec: 15,
+        forensicWatermark: `edxso-wm-${wm}`,
+        completedAt: now,
+      };
+
+      job.status = 'completed';
+      job.completed_at = now;
+      job.output_object_path = objectPath;
+      job.output_content_type = 'video/mp4';
+      job.updated_at = now;
+      if (memEntry) memEntry.state = 'completed';
+    });
+
+    metrics.jobsProcessedTotal.inc({ outcome: 'completed' });
+    await queue.refreshMetrics();
+  }
+
   async close() {
     if (this.pgPool) {
       await this.pgPool.end();
