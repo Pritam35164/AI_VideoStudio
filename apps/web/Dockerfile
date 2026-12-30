@@ -23,7 +23,7 @@ COPY src ./src
 
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runner
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS runner
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 RUN printf 'server {\n\
