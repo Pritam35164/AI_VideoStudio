@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "bullmq": "^6.9.10",
-    "ioredis": "^5.4.2",
+    "ioredis": "^6.2.0",
     "pg": "^8.13.1",
     "pino": "^9.6.0",
     "prom-client": "^15.1.3"
