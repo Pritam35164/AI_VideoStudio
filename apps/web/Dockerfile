@@ -4,7 +4,7 @@
 # Stage 2: Serves static SPA via non-root nginx-unprivileged on internal 8080.
 # =============================================================================
 
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 ARG VITE_API_BASE_URL=/api
