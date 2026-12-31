@@ -3,8 +3,12 @@
 @tailwind utilities;
 
 @layer base {
-  html {
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background: #0b0b0c;
+    color: #f5f5f5;
   }
 
   .tabular-nums {
@@ -12,9 +16,37 @@
   }
 }
 
-/* Subtle architectural dot grid for preview stage only */
+.hero-cinematic {
+  background:
+    radial-gradient(ellipse at 72% 38%, rgba(255, 146, 64, 0.55), transparent 42%),
+    radial-gradient(ellipse at 30% 80%, rgba(120, 48, 20, 0.45), transparent 50%),
+    linear-gradient(180deg, #3a2218 0%, #1a120e 48%, #101012 100%);
+}
+
+.thumb-warm {
+  background:
+    radial-gradient(circle at 70% 30%, rgba(255, 170, 90, 0.7), transparent 40%),
+    linear-gradient(160deg, #c46a32 0%, #6b3418 55%, #2a1810 100%);
+}
+
+.thumb-cool {
+  background:
+    radial-gradient(circle at 40% 30%, rgba(180, 200, 230, 0.45), transparent 42%),
+    linear-gradient(160deg, #6b7280 0%, #374151 55%, #1f2430 100%);
+}
+
+.thumb-gold {
+  background:
+    radial-gradient(circle at 60% 35%, rgba(255, 210, 120, 0.55), transparent 40%),
+    linear-gradient(160deg, #b45309 0%, #7c2d12 55%, #2a160c 100%);
+}
+
+.thumb-rose {
+  background:
+    radial-gradient(circle at 50% 30%, rgba(255, 180, 160, 0.5), transparent 42%),
+    linear-gradient(160deg, #9a4a3a 0%, #5c2a24 55%, #241412 100%);
+}
+
 .studio-stage-grid {
-  background-color: #F2F0EA;
-  background-image: radial-gradient(#CFCBC0 1px, transparent 1px);
-  background-size: 16px 16px;
+  background-color: #161618;
 }
