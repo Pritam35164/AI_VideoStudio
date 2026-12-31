@@ -1,6 +1,5 @@
 import React from 'react';
 import { AuthUser } from '../lib/api';
-import { publicConfig } from '../lib/env';
 
 interface StudioShellProps {
   user: AuthUser | null;
@@ -9,6 +8,7 @@ interface StudioShellProps {
   reservedCredits: number | null;
   onNavigate: (path: string) => void;
   onLogout: () => void;
+  onOpenHelp: () => void;
   children: React.ReactNode;
 }
 
@@ -19,211 +19,202 @@ export const StudioShell: React.FC<StudioShellProps> = ({
   reservedCredits,
   onNavigate,
   onLogout,
+  onOpenHelp,
   children,
 }) => {
-  const navItems = [
-    {
-      path: '/studio',
-      label: 'Ad Cut Workbench',
-      tag: '01',
-      requiresAuth: true,
-      adminOnly: false,
-    },
-    {
-      path: '/credits',
-      label: 'Credit Ledger',
-      tag: '02',
-      requiresAuth: true,
-      adminOnly: false,
-    },
-    {
-      path: '/catalog',
-      label: 'Reference Catalog',
-      tag: '03',
-      requiresAuth: false,
-      adminOnly: false,
-    },
-    {
-      path: '/admin',
-      label: 'Queue & Reconcile',
-      tag: '04',
-      requiresAuth: true,
-      adminOnly: true,
-    },
-  ].filter((item) => {
-    if (item.adminOnly && user?.role !== 'admin') return false;
-    return true;
-  });
+  const createItems = [
+    { path: '/studio', label: 'Home', show: true },
+    { path: '/create', label: 'Create video', show: Boolean(user) },
+    { path: '/jobs', label: 'My videos', show: Boolean(user) },
+  ].filter((item) => item.show);
+
+  const libraryItems = [
+    { path: '/catalog', label: 'Templates', show: true },
+    { path: '/credits', label: 'Credits', show: Boolean(user) },
+    { path: '/help', label: 'How to use', show: true },
+    { path: '/admin', label: 'Admin', show: user?.role === 'admin' },
+  ].filter((item) => item.show);
+
+  const isActive = (path: string) => {
+    if (path === '/jobs') {
+      return currentPath === '/jobs' || currentPath.startsWith('/jobs/');
+    }
+    if (path === '/studio') {
+      return currentPath === '/studio' || currentPath === '/';
+    }
+    return currentPath === path;
+  };
+
+  const NavButton = ({ path, label }: { path: string; label: string }) => (
+    <button
+      type="button"
+      onClick={() => onNavigate(path === '/jobs' ? '/studio' : path)}
+      className={`w-full text-left px-3 py-2 rounded-xl text-sm transition-colors ${
+        isActive(path)
+          ? 'bg-white/10 text-white font-semibold'
+          : 'text-ink-600 hover:bg-white/5 hover:text-white'
+      }`}
+    >
+      {label}
+    </button>
+  );
 
   return (
-    <div className="min-h-screen flex flex-col bg-canvas text-ink-950">
-      {/* Top Operational Telemetry Strip */}
-      <header className="h-14 bg-surface border-b border-line-subtle px-5 flex items-center justify-between sticky top-0 z-30">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={() => onNavigate(user ? '/studio' : '/login')}
-            className="flex items-center gap-2.5 text-left group"
-          >
-            <span className="w-6 h-6 rounded-sm bg-ink-950 text-surface font-mono text-xs font-semibold flex items-center justify-center tracking-tight group-hover:bg-cobalt-600 transition-colors">
-              EX
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-sm tracking-tight text-ink-950">
-                  EDXSO Studio
-                </span>
-                <span className="text-[11px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-cobalt-50 text-cobalt-700 border border-cobalt-100">
-                  K-12 Video Lab
-                </span>
-              </div>
-            </div>
-          </button>
+    <div className="min-h-screen bg-canvas text-ink-950 flex">
+      <aside className="hidden lg:flex w-[232px] shrink-0 flex-col border-r border-line-subtle bg-[#101012] px-3 py-4">
+        <button
+          type="button"
+          onClick={() => onNavigate(user ? '/studio' : '/login')}
+          className="flex items-center gap-2 px-2 mb-4"
+        >
+          <span className="w-8 h-8 rounded-xl bg-white text-black text-sm font-bold flex items-center justify-center">
+            E
+          </span>
+          <span>
+            <span className="block text-sm font-semibold">EDXSO Studio</span>
+            <span className="block text-[11px] text-ink-400">Classroom videos</span>
+          </span>
+        </button>
 
-          <div className="hidden md:flex items-center gap-2 pl-4 border-l border-line-subtle text-xs font-mono text-ink-600">
-            <span className="w-2 h-2 rounded-full bg-mint-600" />
-            <span>EDGE ROUTE:</span>
-            <code className="px-1.5 py-0.5 bg-canvas border border-line-subtle rounded-sm text-ink-950">
-              {publicConfig.apiBaseUrl}
-            </code>
+        <div className="px-2 mb-4">
+          <div className="rounded-xl bg-wash border border-line-subtle px-3 py-2 text-xs text-ink-400">
+            Search projects
           </div>
         </div>
 
-        {/* Right Side: Credit Meter & Identity */}
-        <div className="flex items-center gap-3">
-          {user && (
-            <div className="flex items-center bg-canvas border border-line-subtle rounded-sm px-3 py-1 gap-3 text-xs">
-              <div>
-                <span className="text-ink-600 mr-1.5">Available</span>
-                <span className="font-mono font-semibold tabular-nums text-ink-950">
-                  {availableCredits ?? '—'} CR
-                </span>
-              </div>
-              <span className="text-line-strong">|</span>
-              <div>
-                <span className="text-ink-600 mr-1.5">Reserved Hold</span>
-                <span
-                  className={`font-mono font-semibold tabular-nums ${
-                    (reservedCredits ?? 0) > 0
-                      ? 'text-signal-600'
-                      : 'text-ink-600'
-                  }`}
-                >
-                  {reservedCredits ?? 0} CR
-                </span>
-              </div>
+        <div className="space-y-4 flex-1">
+          <div>
+            <div className="px-3 mb-1 text-[10px] uppercase tracking-wider text-ink-400">
+              Create
+            </div>
+            {createItems.map((item) => (
+              <NavButton key={item.path} path={item.path} label={item.label} />
+            ))}
+          </div>
+          <div>
+            <div className="px-3 mb-1 text-[10px] uppercase tracking-wider text-ink-400">
+              Library
+            </div>
+            {libraryItems.map((item) => (
+              <NavButton key={item.path} path={item.path} label={item.label} />
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-line-subtle bg-panel p-3">
+          <div className="text-xs text-ink-400">Credits left</div>
+          <div className="text-lg font-semibold tabular-nums mt-0.5">
+            {user ? availableCredits ?? '—' : '—'}
+          </div>
+          {(reservedCredits ?? 0) > 0 && (
+            <div className="text-[11px] text-amber-600 mt-1">
+              {reservedCredits} on hold
             </div>
           )}
+          <button
+            type="button"
+            onClick={onOpenHelp}
+            className="mt-3 w-full py-2 rounded-xl bg-white text-black text-xs font-semibold"
+          >
+            Take the tour
+          </button>
+        </div>
 
-          {user ? (
-            <div className="flex items-center gap-2.5 pl-2 border-l border-line-subtle">
-              <div className="text-right hidden sm:block">
-                <div className="text-xs font-medium text-ink-950 leading-none">
-                  {user.email}
-                </div>
-                <div className="mt-1 flex items-center justify-end gap-1">
-                  <span
-                    className={`font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.2 rounded-sm border ${
-                      user.role === 'admin'
-                        ? 'bg-signal-50 text-signal-600 border-signal-100 font-semibold'
-                        : 'bg-canvas text-ink-600 border-line-subtle'
-                    }`}
-                  >
-                    ROLE: {user.role}
-                  </span>
-                </div>
+        {user && (
+          <div className="mt-3 px-2 flex items-center justify-between">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold truncate">
+                {user.displayName}
               </div>
+              <div className="text-[11px] text-ink-400 truncate">{user.email}</div>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="text-[11px] text-ink-400 hover:text-white"
+            >
+              Sign out
+            </button>
+          </div>
+        )}
+      </aside>
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="h-14 border-b border-line-subtle px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 lg:hidden">
+            <span className="w-8 h-8 rounded-xl bg-white text-black text-sm font-bold flex items-center justify-center">
+              E
+            </span>
+            <span className="font-semibold">EDXSO Studio</span>
+          </div>
+          <div className="hidden lg:flex items-center gap-2 text-sm">
+            <button
+              type="button"
+              onClick={() => onNavigate('/studio')}
+              className={`px-3 py-1.5 rounded-lg ${
+                currentPath === '/studio' ? 'bg-white/10 text-white' : 'text-ink-600'
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate(user ? '/create' : '/login')}
+              className={`px-3 py-1.5 rounded-lg ${
+                currentPath === '/create' ? 'bg-white/10 text-white' : 'text-ink-600'
+              }`}
+            >
+              Create
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            {user && (
+              <button
+                type="button"
+                onClick={() => onNavigate('/credits')}
+                className="px-3 py-1.5 rounded-full bg-wash border border-line-subtle text-xs font-semibold tabular-nums"
+              >
+                {availableCredits ?? '—'} credits
+              </button>
+            )}
+            {user ? (
               <button
                 type="button"
                 onClick={onLogout}
-                className="text-xs font-medium px-2.5 py-1.5 rounded-sm border border-line-subtle bg-surface hover:bg-canvas text-ink-800 transition-colors"
+                className="lg:hidden px-3 py-1.5 rounded-full bg-wash text-xs font-semibold"
               >
                 Sign out
               </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
+            ) : (
               <button
                 type="button"
                 onClick={() => onNavigate('/login')}
-                className={`text-xs font-medium px-3 py-1.5 rounded-sm border transition-colors ${
-                  currentPath === '/login'
-                    ? 'bg-ink-950 text-surface border-ink-950'
-                    : 'bg-surface text-ink-800 border-line-subtle hover:bg-canvas'
-                }`}
+                className="px-3 py-1.5 rounded-full bg-white text-black text-xs font-semibold"
               >
                 Sign in
               </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('/signup')}
-                className={`text-xs font-medium px-3 py-1.5 rounded-sm border transition-colors ${
-                  currentPath === '/signup'
-                    ? 'bg-cobalt-600 text-surface border-cobalt-600'
-                    : 'bg-cobalt-50 text-cobalt-700 border-cobalt-100 hover:bg-cobalt-100'
-                }`}
-              >
-                Synthetic Signup
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {/* Main Workspace Container */}
-      <div className="flex-1 flex flex-col lg:flex-row">
-        {/* Left Architectural Navigation Rail */}
-        <aside className="lg:w-60 bg-surface border-b lg:border-b-0 lg:border-r border-line-subtle flex flex-col justify-between shrink-0">
-          <nav className="p-3 space-y-1">
-            <div className="px-2.5 py-1.5 text-[11px] font-mono uppercase tracking-wider text-ink-400">
-              Production Surfaces
-            </div>
-            {navItems.map((item) => {
-              const isActive =
-                currentPath === item.path ||
-                (item.path === '/studio' && currentPath.startsWith('/jobs/'));
-              return (
-                <button
-                  key={item.path}
-                  type="button"
-                  onClick={() => onNavigate(item.path)}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-sm text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'bg-cobalt-600 text-surface'
-                      : 'text-ink-800 hover:bg-canvas'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  <span
-                    className={`font-mono text-[11px] ${
-                      isActive ? 'text-cobalt-100' : 'text-ink-400'
-                    }`}
-                  >
-                    {item.tag}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Bottom Trust-Boundary Callout */}
-          <div className="hidden lg:block p-3 m-3 bg-canvas border border-line-subtle rounded-sm text-[11px] text-ink-600 space-y-1.5">
-            <div className="flex items-center justify-between font-mono text-ink-950 font-semibold">
-              <span>TRUST BOUNDARY</span>
-              <span className="text-mint-600">ENFORCED</span>
-            </div>
-            <p className="leading-relaxed">
-              Prompts, scene rubrics, and service-role keys execute strictly inside{' '}
-              <code className="font-mono text-ink-950">apps/worker</code>. Client
-              renders use short-lived signed URLs.
-            </p>
+            )}
           </div>
-        </aside>
+        </header>
 
-        {/* Active Route Viewport */}
-        <main className="flex-1 p-5 lg:p-7 max-w-6xl w-full mx-auto">
-          {children}
-        </main>
+        <div className="lg:hidden px-4 py-2 flex gap-2 overflow-x-auto border-b border-line-subtle">
+          {[...createItems, ...libraryItems].map((item) => (
+            <button
+              key={item.path}
+              type="button"
+              onClick={() =>
+                onNavigate(item.path === '/jobs' ? '/studio' : item.path)
+              }
+              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold ${
+                isActive(item.path) ? 'bg-white text-black' : 'bg-wash text-ink-600'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <main className="flex-1 overflow-auto overflow-x-hidden p-4 sm:p-6">{children}</main>
       </div>
     </div>
   );

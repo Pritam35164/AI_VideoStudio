@@ -8,6 +8,22 @@ interface JobDetailPageProps {
   onCreditsUpdated: () => void;
 }
 
+function statusLabel(status: VideoJob['status']): string {
+  switch (status) {
+    case 'queued':
+      return 'Waiting to start';
+    case 'processing':
+      return 'Making your video';
+    case 'completed':
+      return 'Ready';
+    case 'failed':
+    case 'enqueue_failed':
+      return 'Could not finish';
+    default:
+      return 'Credits returned';
+  }
+}
+
 export const JobDetailPage: React.FC<JobDetailPageProps> = ({
   jobId,
   onSelectJob,
@@ -15,29 +31,17 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
   onCreditsUpdated,
 }) => {
   const [job, setJob] = useState<VideoJob | null>(null);
-  const [requestId, setRequestId] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [errorInfo, setErrorInfo] = useState<{
-    status: number;
-    code: string;
-    message: string;
-    requestId: string | null;
-  } | null>(null);
-
-  const [lookupInput, setLookupInput] = useState<string>(jobId);
-  const [retrying, setRetrying] = useState<boolean>(false);
-  const [artifactData, setArtifactData] = useState<Record<string, unknown> | null>(
-    null
-  );
-  const [artifactError, setArtifactError] = useState<string | null>(null);
-  const pollCountRef = useRef<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [errorInfo, setErrorInfo] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [downloadReady, setDownloadReady] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const pollCountRef = useRef(0);
 
   useEffect(() => {
-    setLookupInput(jobId);
-    setArtifactData(null);
-    setArtifactError(null);
+    setDownloadReady(false);
+    setDownloadError(null);
     pollCountRef.current = 0;
-
     let cancelled = false;
     let timerId: number | undefined;
 
@@ -46,17 +50,14 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
         const { data } = await studioApi.getJob(jobId);
         if (cancelled) return;
         setJob(data.job);
-        setRequestId(data.requestId);
         setErrorInfo(null);
         setLoading(false);
-
-        const isActive =
-          data.job.status === 'queued' || data.job.status === 'processing';
-        if (isActive) {
+        if (data.job.status === 'queued' || data.job.status === 'processing') {
           pollCountRef.current += 1;
-          // 3s polling with gentle backoff up to 8s
-          const nextDelayMs = Math.min(3000 + pollCountRef.current * 500, 8000);
-          timerId = window.setTimeout(fetchStatus, nextDelayMs);
+          timerId = window.setTimeout(
+            fetchStatus,
+            Math.min(3000 + pollCountRef.current * 500, 8000)
+          );
         } else {
           onCreditsUpdated();
         }
@@ -64,26 +65,17 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
         if (cancelled) return;
         setLoading(false);
         setJob(null);
-        if (err instanceof ApiClientError) {
-          setErrorInfo({
-            status: err.status,
-            code: err.code,
-            message: err.message,
-            requestId: err.requestId,
-          });
-        } else {
-          setErrorInfo({
-            status: 500,
-            code: 'network_error',
-            message: 'Unable to poll job status.',
-            requestId: null,
-          });
-        }
+        setErrorInfo(
+          err instanceof ApiClientError
+            ? err.status === 403
+              ? 'You can only open videos from your own account.'
+              : err.message
+            : 'Could not load this video. Please try again.'
+        );
       }
     };
 
     fetchStatus();
-
     return () => {
       cancelled = true;
       if (timerId) window.clearTimeout(timerId);
@@ -98,333 +90,93 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
       onCreditsUpdated();
       onSelectJob(data.jobId);
     } catch (err) {
-      if (err instanceof ApiClientError) {
-        setErrorInfo({
-          status: err.status,
-          code: err.code,
-          message: err.message,
-          requestId: err.requestId,
-        });
-      }
+      if (err instanceof ApiClientError) setErrorInfo(err.message);
     } finally {
       setRetrying(false);
     }
   };
 
-  const handleVerifySignedUrl = async () => {
+  const handleDownload = async () => {
     if (!job?.signedDownloadUrl) return;
-    setArtifactError(null);
+    setDownloadError(null);
     try {
-      const payload = await studioApi.fetchSignedArtifact(job.signedDownloadUrl);
-      setArtifactData(payload);
-    } catch (err) {
-      if (err instanceof ApiClientError) {
-        setArtifactError(`HTTP ${err.status} (${err.code}): ${err.message}`);
-      } else {
-        setArtifactError('Failed to verify signed download URL.');
-      }
+      await studioApi.fetchSignedArtifact(job.signedDownloadUrl);
+      setDownloadReady(true);
+    } catch {
+      setDownloadError('This download link expired. Refresh the page and try again.');
     }
   };
 
-  const isRetryable =
-    job && (job.status === 'failed' || job.status === 'enqueue_failed');
-
   return (
-    <div className="space-y-6">
-      {/* Top Bar with Back Navigation & IDOR Test Lookup */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-line-subtle pb-4">
-        <div>
-          <button
-            type="button"
-            onClick={onBackToStudio}
-            className="text-xs font-mono text-cobalt-600 hover:underline mb-1 inline-block"
-          >
-            &larr; Back to Ad Cut Workbench
-          </button>
-          <h1 className="text-xl font-semibold text-ink-950">
-            Render Job Telemetry & Signed Delivery
-          </h1>
-        </div>
+    <div className="max-w-3xl mx-auto space-y-6">
+      <button
+        type="button"
+        onClick={onBackToStudio}
+        className="text-sm font-semibold text-ink-400 hover:text-white"
+      >
+        ← Back home
+      </button>
+      <h1 className="text-3xl font-semibold tracking-tight">Your video</h1>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (lookupInput.trim()) onSelectJob(lookupInput.trim());
-          }}
-          className="flex items-center gap-2"
-        >
-          <input
-            type="text"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Paste Job UUID (test ownership / IDOR)"
-            className="w-64 px-2.5 py-1.5 text-xs font-mono bg-surface border border-line-subtle rounded-sm focus:outline-none focus:border-cobalt-600"
-          />
-          <button
-            type="submit"
-            className="px-3 py-1.5 rounded-sm bg-ink-950 text-surface text-xs font-mono hover:bg-cobalt-600 transition-colors"
-          >
-            Inspect UUID
-          </button>
-        </form>
-      </div>
-
-      {/* Error / IDOR 403 State */}
       {errorInfo && (
-        <div className="p-5 rounded-sm bg-signal-50 border border-signal-100 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-xs font-semibold text-signal-600">
-              HTTP {errorInfo.status} // {errorInfo.code.toUpperCase()}
-            </span>
-            {errorInfo.requestId && (
-              <span className="font-mono text-xs text-ink-600">
-                request_id: {errorInfo.requestId}
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-ink-950 font-medium">{errorInfo.message}</p>
-          {errorInfo.status === 403 && (
-            <p className="text-xs text-ink-600">
-              Ownership check enforced: <code className="font-mono">GET /api/jobs/:id</code>{' '}
-              verified that the authenticated JWT subject does not own this job and
-              logged an <code className="font-mono">idor_job_access_denied</code>{' '}
-              security telemetry event.
-            </p>
-          )}
-        </div>
+        <div className="p-4 rounded-2xl bg-pin-50 text-sm text-pin-500">{errorInfo}</div>
       )}
-
       {loading && !job && !errorInfo && (
-        <div className="p-8 bg-surface border border-line-subtle rounded-sm text-center text-xs font-mono text-ink-600">
-          Polling /api/jobs/{jobId}...
+        <div className="p-8 rounded-[24px] bg-panel text-center text-sm text-ink-400">
+          Checking progress...
         </div>
       )}
 
       {job && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left 7 Cols: State Timeline & Metadata */}
-          <div className="lg:col-span-7 bg-surface border border-line-subtle rounded-sm p-6 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-4">
-              <div>
-                <div className="text-[11px] font-mono text-ink-400">JOB UUID</div>
-                <div className="font-mono text-sm font-semibold text-ink-950">
-                  {job.id}
-                </div>
-              </div>
-              <span
-                className={`font-mono text-xs uppercase font-semibold px-2.5 py-1 rounded-sm border ${
-                  job.status === 'completed'
-                    ? 'bg-mint-50 text-mint-700 border-mint-100'
-                    : job.status === 'queued' || job.status === 'processing'
-                    ? 'bg-amber-50 text-amber-700 border-amber-100'
-                    : 'bg-signal-50 text-signal-600 border-signal-100'
-                }`}
+        <div className="rounded-[24px] bg-panel border border-line-subtle p-5 sm:p-6 space-y-5">
+          <div className="hero-cinematic h-48 rounded-2xl" />
+          <div className="flex items-center justify-between">
+            <span className="text-lg font-semibold">{statusLabel(job.status)}</span>
+            <span className="text-sm text-ink-400">{job.reservedCredits} credits</span>
+          </div>
+          <p className="text-sm text-ink-600 leading-relaxed">{job.adBrief}</p>
+
+          {(job.status === 'queued' || job.status === 'processing') && (
+            <div className="rounded-2xl bg-wash p-4 text-sm text-ink-400">
+              Please wait. This page updates on its own.
+            </div>
+          )}
+
+          {job.status === 'completed' && job.signedDownloadUrl && (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="w-full py-3 rounded-full bg-white text-black text-sm font-semibold"
               >
-                STATUS: {job.status}
-              </span>
-            </div>
-
-            {/* 4-Step Pipeline Progress */}
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-              {[
-                {
-                  step: '01',
-                  title: 'Queued & Reserved',
-                  done: true,
-                  active: job.status === 'queued',
-                },
-                {
-                  step: '02',
-                  title: 'Worker Rendering',
-                  done:
-                    job.status === 'processing' ||
-                    job.status === 'completed' ||
-                    job.status === 'failed',
-                  active: job.status === 'processing',
-                },
-                {
-                  step: '03',
-                  title:
-                    job.status === 'completed'
-                      ? 'Credits Settled'
-                      : job.status === 'queued' || job.status === 'processing'
-                      ? 'Ledger Settlement'
-                      : 'Credits Refunded',
-                  done:
-                    job.status !== 'queued' && job.status !== 'processing',
-                  active: false,
-                },
-                {
-                  step: '04',
-                  title: 'Signed Delivery',
-                  done: job.status === 'completed',
-                  active: false,
-                },
-              ].map((s) => (
-                <div
-                  key={s.step}
-                  className={`p-3 rounded-sm border text-xs ${
-                    s.active
-                      ? 'bg-signal-50 border-signal-500 text-ink-950'
-                      : s.done
-                      ? 'bg-cobalt-50 border-cobalt-100 text-ink-950'
-                      : 'bg-canvas border-line-subtle text-ink-400'
-                  }`}
-                >
-                  <div className="font-mono text-[10px] font-semibold">
-                    STAGE {s.step}
-                  </div>
-                  <div className="font-medium mt-1">{s.title}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Telemetry Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 bg-canvas border border-line-subtle rounded-sm">
-                <div className="text-[10px] font-mono text-ink-600">
-                  RESERVED CREDITS
-                </div>
-                <div className="font-mono font-semibold text-ink-950 mt-0.5">
-                  {job.reservedCredits} CR
-                </div>
-              </div>
-              <div className="p-3 bg-canvas border border-line-subtle rounded-sm">
-                <div className="text-[10px] font-mono text-ink-600">
-                  WORKER ATTEMPTS
-                </div>
-                <div className="font-mono font-semibold text-ink-950 mt-0.5">
-                  {job.attempts} / {job.maxAttempts}
-                </div>
-              </div>
-              <div className="p-3 bg-canvas border border-line-subtle rounded-sm col-span-2 sm:col-span-1">
-                <div className="text-[10px] font-mono text-ink-600">
-                  LAST POLL REQ ID
-                </div>
-                <div className="font-mono text-[11px] truncate text-ink-950 mt-0.5">
-                  {requestId || '—'}
-                </div>
-              </div>
-            </div>
-
-            {/* Brief */}
-            <div className="space-y-1">
-              <div className="text-[11px] font-mono uppercase text-ink-600">
-                Submitted Pedagogical Brief
-              </div>
-              <div className="p-3 bg-canvas border border-line-subtle rounded-sm text-xs text-ink-800 leading-relaxed">
-                {job.adBrief}
-              </div>
-            </div>
-
-            {/* Sanitized Failure Reason + Idempotent Retry Action */}
-            {job.failureReason && (
-              <div className="p-4 rounded-sm bg-signal-50 border border-signal-100 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold text-signal-600">
-                    TERMINAL FAILURE — CREDITS AUTOMATICALLY REFUNDED
-                  </span>
-                </div>
-                <p className="text-xs text-ink-950 font-mono">
-                  {job.failureReason}
+                Download video
+              </button>
+              {downloadReady && (
+                <p className="text-sm text-mint-600">
+                  Your video is ready. The download link only works for a short time.
                 </p>
-                {isRetryable && (
-                  <button
-                    type="button"
-                    disabled={retrying}
-                    onClick={handleRetry}
-                    className="px-3.5 py-1.5 rounded-sm bg-ink-950 hover:bg-cobalt-600 text-surface text-xs font-semibold transition-colors"
-                  >
-                    {retrying
-                      ? 'Submitting Idempotent Retry...'
-                      : 'Retry Failed Job (Re-reserves Returned Credits)'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+              )}
+              {downloadError && <p className="text-sm text-pin-500">{downloadError}</p>}
+            </div>
+          )}
 
-          {/* Right 5 Cols: Private Artifact Stage & Short-Lived Signed URL Inspector */}
-          <div className="lg:col-span-5 bg-surface border border-line-subtle rounded-sm p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-line-subtle pb-3">
-              <div>
-                <div className="text-[11px] font-mono uppercase text-ink-400">
-                  PRIVATE STORAGE BUCKET: generated-videos
-                </div>
-                <h2 className="text-sm font-semibold text-ink-950">
-                  Short-Lived Signed Artifact Preview
-                </h2>
-              </div>
-              {job.signedUrlExpiresInSeconds && (
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded-sm bg-mint-50 text-mint-700 border border-mint-100">
-                  TTL: {job.signedUrlExpiresInSeconds}s
-                </span>
+          {job.failureReason && (
+            <div className="rounded-2xl bg-pin-50 p-4 space-y-3">
+              <p className="text-sm text-pin-500">
+                This video could not be finished. Your credits were returned.
+              </p>
+              {(job.status === 'failed' || job.status === 'enqueue_failed') && (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={handleRetry}
+                  className="px-4 py-2 rounded-full bg-white text-black text-sm font-semibold"
+                >
+                  {retrying ? 'Trying again...' : 'Try again'}
+                </button>
               )}
             </div>
-
-            <div className="studio-stage-grid border border-line-subtle rounded-sm p-5 min-h-[190px] flex flex-col justify-between">
-              {job.status === 'completed' && job.signedDownloadUrl ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-semibold text-mint-700 bg-mint-50 border border-mint-100 px-2 py-0.5 rounded-sm">
-                      RENDER COMPLETE // 1080p MP4
-                    </span>
-                    <span className="font-mono text-[11px] text-ink-600">
-                      {job.completedAt
-                        ? new Date(job.completedAt).toLocaleTimeString()
-                        : ''}
-                    </span>
-                  </div>
-
-                  <div className="p-2.5 bg-surface border border-line-subtle rounded-sm font-mono text-[11px] text-ink-800 break-all">
-                    {job.signedDownloadUrl}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleVerifySignedUrl}
-                      className="px-3 py-1.5 rounded-sm bg-cobalt-600 hover:bg-cobalt-700 text-surface text-xs font-semibold transition-colors"
-                    >
-                      Verify & Load Private Artifact Manifest
-                    </button>
-                  </div>
-                </div>
-              ) : job.status === 'queued' || job.status === 'processing' ? (
-                <div className="my-auto text-center space-y-2">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-sm bg-surface border border-line-subtle font-mono text-xs text-signal-600">
-                    <span className="w-2 h-2 rounded-full bg-signal-500 animate-ping" />
-                    Worker Executing Server-Side Pipeline...
-                  </div>
-                  <p className="text-xs text-ink-600 max-w-xs mx-auto">
-                    Polling every 3s. Short-lived signed URL will be minted only
-                    after ownership verification and render completion.
-                  </p>
-                </div>
-              ) : (
-                <div className="my-auto text-center text-xs font-mono text-ink-600">
-                  No artifact generated (job status: {job.status}).
-                </div>
-              )}
-            </div>
-
-            {artifactError && (
-              <div className="p-3 bg-signal-50 border border-signal-100 rounded-sm text-xs font-mono text-signal-600">
-                {artifactError}
-              </div>
-            )}
-
-            {artifactData && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-mono uppercase text-mint-700 font-semibold">
-                  Verified Private Artifact Payload (Watermarked)
-                </div>
-                <pre className="p-3 bg-canvas border border-line-subtle rounded-sm text-[11px] font-mono text-ink-950 overflow-x-auto">
-                  {JSON.stringify(artifactData, null, 2)}
-                </pre>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
     </div>
