@@ -3,12 +3,12 @@
 # Multi-stage Alpine build, production-only dependencies, non-root execution.
 # =============================================================================
 
-FROM node:22-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --ignore-scripts && npm cache clean --force
 
-FROM node:22-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \
